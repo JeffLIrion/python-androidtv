@@ -489,6 +489,7 @@ APP_IPTV_SMARTERS_PRO = "com.nst.iptvsmarterstvbox"
 APP_JELLYFIN_TV = "org.jellyfin.androidtv"
 APP_JIO_CINEMA = "com.jio.media.stb.ondemand"
 APP_KODI = "org.xbmc.kodi"
+APP_LINKSTREAMS = "st.li.ci"
 APP_LIVE_CHANNELS = "com.google.android.tv"
 APP_MAGENTA_TV = "de.telekom.magentatv.atv"
 APP_MIJN_RADIO = "org.samsonsen.nederlandse.radio.holland.nl"
@@ -597,6 +598,7 @@ APPS = {
     APP_JELLYFIN_TV: "Jellyfin",
     APP_JIO_CINEMA: "Jio Cinema",
     APP_KODI: "Kodi",
+    APP_LINKSTREAMS: "Linkstreams",
     APP_LIVE_CHANNELS: "Live Channels",
     APP_MAGENTA_TV: "Magenta TV",
     APP_MIJN_RADIO: "Mijn Radio",
