@@ -376,10 +376,15 @@ class BaseTVSync(BaseTV):
         """
         output = self._adb.shell(constants.CMD_SCREEN_ON_AWAKE_WAKE_LOCK_SIZE)
 
-        # Power service might sometimes reply with "Failed to write while dumping service". If this happens,
-        # retry the request, up to three times.
+        # Power service might sometimes reply with "Failed to write while dumping service". The complete
+        # "...: Broken pipe" lines are dropped when parsing; if anything else of it is left, retry the request,
+        # up to three times.
         retries_left = 3
-        while output is not None and "Failed to write while dumping service" in output and retries_left > 0:
+        while (
+            output is not None
+            and "Failed to write while dumping service" in self._remove_broken_pipe_lines(output)
+            and retries_left > 0
+        ):
             output = self._adb.shell(constants.CMD_SCREEN_ON_AWAKE_WAKE_LOCK_SIZE)
             retries_left -= 1
 

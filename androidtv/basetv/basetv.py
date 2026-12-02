@@ -804,6 +804,26 @@ class BaseTV(object):  # pylint: disable=too-few-public-methods
         return None
 
     @staticmethod
+    def _remove_broken_pipe_lines(output):
+        """Remove the ``Failed to write while dumping service <name>: Broken pipe`` lines from ``dumpsys`` output.
+
+        ``dumpsys`` prints them when ``grep -q`` closes the pipe early, and on some devices they come on almost
+        every call.
+
+        Parameters
+        ----------
+        output : str
+            The output of a shell command that pipes ``dumpsys`` into ``grep -q``
+
+        Returns
+        -------
+        str
+            ``output`` without those lines
+
+        """
+        return re.sub(r"Failed to write while dumping service [^\n]*: Broken pipe\n", "", output)
+
+    @staticmethod
     def _screen_on_awake_wake_lock_size(output):
         """Check if the screen is on and the device is awake, and get the wake lock size.
 
@@ -824,6 +844,8 @@ class BaseTV(object):  # pylint: disable=too-few-public-methods
         """
         if output is None:
             return None, None, None
+
+        output = BaseTV._remove_broken_pipe_lines(output)
 
         if output == "":
             return False, False, None
