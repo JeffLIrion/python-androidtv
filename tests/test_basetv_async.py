@@ -426,6 +426,18 @@ class TestBaseTVAsyncPython(unittest.TestCase):
         )[self.PATCH_KEY]:
             self.assertTupleEqual(await self.btv.screen_on_awake_wake_lock_size(), (True, True, 2))
 
+        # TCL Smart TV Pro (G08, Google TV 14): the "Broken pipe" lines come on almost every call (#373)
+        with async_patchers.patch_shell(
+            "Failed to write while dumping service display: Broken pipe\n11Wake Locks: size=3\n"
+        )[self.PATCH_KEY]:
+            self.assertTupleEqual(await self.btv.screen_on_awake_wake_lock_size(), (True, True, 3))
+
+        with async_patchers.patch_shell(
+            "Failed to write while dumping service display: Broken pipe\n1"
+            "Failed to write while dumping service power: Broken pipe\n1Wake Locks: size=3\n"
+        )[self.PATCH_KEY]:
+            self.assertTupleEqual(await self.btv.screen_on_awake_wake_lock_size(), (True, True, 3))
+
     @awaiter
     async def test_wake_lock_size(self):
         """Check that the ``wake_lock_size`` property works correctly."""
