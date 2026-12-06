@@ -35,7 +35,7 @@ jobs:
         make venv
     - name: Linting checks with pylint, flake8, and black
       run: |
-        make lint || {
+        make -k lint || {
           venv/bin/black --check --diff --line-length 120 --safe --target-version py35 androidtv tests setup.py
           exit 1
         }

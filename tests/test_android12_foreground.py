@@ -126,9 +126,7 @@ monkey() { printf 'monkey %%s\\n' "$*"; }
                     "      %s\n"
                 ) % (other, other, other_state, app, playback)
                 self.assertEqual(
-                    self.run_command(
-                        constants.CMD_CURRENT_APP_MEDIA_SESSION_STATE12, SONY_WINDOWS, displays, sessions
-                    ),
+                    self.run_command(constants.CMD_CURRENT_APP_MEDIA_SESSION_STATE12, SONY_WINDOWS, displays, sessions),
                     (0, app + "\n      " + playback, ["window windows", "window displays", "media_session"]),
                 )
 

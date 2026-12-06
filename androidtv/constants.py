@@ -105,8 +105,7 @@ CMD_DEFINE_CURRENT_APP_VARIABLE12 = (
     "WINDOW_FOCUS_STATUS=$?; "
     "case $WINDOW_FOCUS in */*) printf '%s\\n' \"$WINDOW_FOCUS\" ;; "
     "*) dumpsys window displays | grep -E '(mCurrentFocus|mFocusedApp).*[[:space:]][[:alnum:]_.]+/[[:alnum:]_.$]+' "
-    '|| { printf \'%s\\n\' "$WINDOW_FOCUS"; exit "$WINDOW_FOCUS_STATUS"; } ;; esac) && '
-    + CMD_PARSE_CURRENT_APP11
+    '|| { printf \'%s\\n\' "$WINDOW_FOCUS"; exit "$WINDOW_FOCUS_STATUS"; } ;; esac) && ' + CMD_PARSE_CURRENT_APP11
 )
 
 #: Assign focused application identifier to ``CURRENT_APP`` variable for an Android 13+ device
