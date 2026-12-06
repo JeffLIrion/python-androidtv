@@ -99,7 +99,13 @@ CMD_DEFINE_CURRENT_APP_VARIABLE11 = (
 
 #: Assign focused application identifier to ``CURRENT_APP`` variable for an Android 12 device
 CMD_DEFINE_CURRENT_APP_VARIABLE12 = (
-    "CURRENT_APP=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow') && "
+    # Some Android 12 firmware (e.g. Sony BRAVIA) exposes focus only in window displays.
+    # Keep the original result and exit status if neither query yields an app component.
+    "CURRENT_APP=$(WINDOW_FOCUS=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow'); "
+    "WINDOW_FOCUS_STATUS=$?; "
+    "case $WINDOW_FOCUS in */*) printf '%s\\n' \"$WINDOW_FOCUS\" ;; "
+    "*) dumpsys window displays | grep -E '(mCurrentFocus|mFocusedApp).*[[:space:]][[:alnum:]_.]+/[[:alnum:]_.$]+' "
+    "|| { printf '%s\\n' \"$WINDOW_FOCUS\"; exit \"$WINDOW_FOCUS_STATUS\"; } ;; esac) && "
     + CMD_PARSE_CURRENT_APP11
 )
 
