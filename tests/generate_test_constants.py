@@ -40,5 +40,5 @@ def get_cmds():
 if __name__ == "__main__":
     for name, value in sorted(get_cmds().items(), key=lambda x: x[0]):
         print("        # {}".format(name))
-        print('        self.assertCommand(constants.{}, r"{}")'.format(name, value))
+        print("        self.assertCommand(constants.{}, {!r})".format(name, value))
         print()
