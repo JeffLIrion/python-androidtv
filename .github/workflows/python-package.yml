@@ -15,8 +15,10 @@ env:
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 does not provide binaries for Python 3.7–3.9.
+    runs-on: ubuntu-22.04
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.7', '3.8', '3.9', '3.10', '3.11', '3.12']
 
@@ -27,13 +29,18 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
+      id: dependencies
       run: |
         python -m pip install --upgrade pip
         make venv
     - name: Linting checks with pylint, flake8, and black
       run: |
-        make lint
+        make -k lint || {
+          venv/bin/black --check --diff --line-length 120 --safe --target-version py35 androidtv tests setup.py
+          exit 1
+        }
     - name: Test with pytest
+      if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         COVERALLS_SERVICE_NAME: github

@@ -92,7 +92,7 @@ class TestConstants(unittest.TestCase):
         # CMD_CURRENT_APP12
         self.assertCommand(
             constants.CMD_CURRENT_APP12,
-            r"CURRENT_APP=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow') && CURRENT_APP=${CURRENT_APP%%/*} && CURRENT_APP=${CURRENT_APP##* } && echo $CURRENT_APP",
+            "CURRENT_APP=$(WINDOW_FOCUS=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow'); WINDOW_FOCUS_STATUS=$?; case $WINDOW_FOCUS in */*) printf '%s\\n' \"$WINDOW_FOCUS\" ;; *) dumpsys window displays | grep -E '(mCurrentFocus|mFocusedApp).*[[:space:]][[:alnum:]_.]+/[[:alnum:]_.$]+' || { printf '%s\\n' \"$WINDOW_FOCUS\"; exit \"$WINDOW_FOCUS_STATUS\"; } ;; esac) && CURRENT_APP=${CURRENT_APP%%/*} && CURRENT_APP=${CURRENT_APP##* } && echo $CURRENT_APP",
         )
 
         # CMD_CURRENT_APP13
@@ -127,7 +127,7 @@ class TestConstants(unittest.TestCase):
         # CMD_CURRENT_APP_MEDIA_SESSION_STATE12
         self.assertCommand(
             constants.CMD_CURRENT_APP_MEDIA_SESSION_STATE12,
-            r"CURRENT_APP=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow') && CURRENT_APP=${CURRENT_APP%%/*} && CURRENT_APP=${CURRENT_APP##* } && echo $CURRENT_APP && dumpsys media_session | grep -A 100 'Sessions Stack' | grep -A 100 $CURRENT_APP | grep -m 1 'state=PlaybackState {'",
+            "CURRENT_APP=$(WINDOW_FOCUS=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow'); WINDOW_FOCUS_STATUS=$?; case $WINDOW_FOCUS in */*) printf '%s\\n' \"$WINDOW_FOCUS\" ;; *) dumpsys window displays | grep -E '(mCurrentFocus|mFocusedApp).*[[:space:]][[:alnum:]_.]+/[[:alnum:]_.$]+' || { printf '%s\\n' \"$WINDOW_FOCUS\"; exit \"$WINDOW_FOCUS_STATUS\"; } ;; esac) && CURRENT_APP=${CURRENT_APP%%/*} && CURRENT_APP=${CURRENT_APP##* } && echo $CURRENT_APP && dumpsys media_session | grep -A 100 'Sessions Stack' | grep -A 100 $CURRENT_APP | grep -m 1 'state=PlaybackState {'",
         )
 
         # CMD_CURRENT_APP_MEDIA_SESSION_STATE13
@@ -183,7 +183,7 @@ class TestConstants(unittest.TestCase):
         # CMD_LAUNCH_APP12
         self.assertCommand(
             constants.CMD_LAUNCH_APP12,
-            r"CURRENT_APP=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow') && CURRENT_APP=${{CURRENT_APP%%/*}} && CURRENT_APP=${{CURRENT_APP##* }} && if [ $CURRENT_APP != '{0}' ]; then monkey -p {0} -c android.intent.category.LEANBACK_LAUNCHER --pct-syskeys 0 1; fi",
+            "CURRENT_APP=$(WINDOW_FOCUS=$(dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp|mObscuringWindow'); WINDOW_FOCUS_STATUS=$?; case $WINDOW_FOCUS in */*) printf '%s\\n' \"$WINDOW_FOCUS\" ;; *) dumpsys window displays | grep -E '(mCurrentFocus|mFocusedApp).*[[:space:]][[:alnum:]_.]+/[[:alnum:]_.$]+' || {{ printf '%s\\n' \"$WINDOW_FOCUS\"; exit \"$WINDOW_FOCUS_STATUS\"; }} ;; esac) && CURRENT_APP=${{CURRENT_APP%%/*}} && CURRENT_APP=${{CURRENT_APP##* }} && if [ $CURRENT_APP != '{0}' ]; then monkey -p {0} -c android.intent.category.LEANBACK_LAUNCHER --pct-syskeys 0 1; fi",
         )
 
         # CMD_LAUNCH_APP13

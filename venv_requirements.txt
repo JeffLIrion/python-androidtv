@@ -1,5 +1,5 @@
 # Standard requirements
-black
+black==23.3.0  # Keep the formatter compatible with the existing code style and Python matrix.
 coverage
 coveralls
 flake8
