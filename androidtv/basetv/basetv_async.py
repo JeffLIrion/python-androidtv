@@ -3,11 +3,23 @@
 ADB Debugging must be enabled.
 """
 
+import asyncio
+from inspect import isawaitable
 import logging
+from time import monotonic
 
 from .basetv import BaseTV
 from .. import constants
 from ..adb_manager.adb_manager_async import ADBPythonAsync, ADBServerAsync
+from ..framebuffer import (
+    GZIP_SCREENCAP_COMMAND,
+    RAW_SCREENCAP_COMMAND,
+    SCREENCAP_WIDE_COLOR_API_LEVEL,
+    SDK_VERSION_COMMAND,
+    ScreencapError,
+    decode_framebuffer,
+    decode_gzip_screencap,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,6 +97,8 @@ class BaseTVAsync(BaseTV):
             adb = ADBServerAsync(host, port, adb_server_ip, adb_server_port)
 
         BaseTV.__init__(self, adb, host, port, adbkey, adb_server_ip, adb_server_port, state_detection_rules)
+        self._screencap_method = None
+        self._sdk_version = None
 
     # ======================================================================= #
     #                                                                         #
@@ -145,16 +159,119 @@ class BaseTVAsync(BaseTV):
     async def adb_screencap(self):
         """Take a screencap.
 
-        This calls :py:meth:`androidtv.adb_manager.adb_manager_async.ADBPythonAsync.screencap` or :py:meth:`androidtv.adb_manager.adb_manager_async.ADBServerAsync.screencap`,
-        depending on whether the Python ADB implementation or an ADB server is used for communicating with the device.
+        Returns the screen as a binary .png image, or ``None`` if the device did not return anything.
+
+        Note: there are three capture paths. Plain ``screencap`` and ``screencap | gzip -1`` are read
+        back as raw bytes (:py:meth:`androidtv.adb_manager.adb_manager_async.ADBPythonAsync.shell_binary`)
+        with the PNG encoded on the host (the host-side decode runs in an executor); or the device encodes
+        the PNG itself via device-side ``screencap -p``
+        (:py:meth:`androidtv.adb_manager.adb_manager_async.ADBPythonAsync.screencap` or
+        :py:meth:`androidtv.adb_manager.adb_manager_async.ADBServerAsync.screencap`, depending on whether the
+        Python ADB implementation or an ADB server is used for communicating with the device). The ADB
+        server path has no binary shell, so it uses only device-side ``screencap -p``. Neither path is
+        always faster. The first call after :meth:`adb_connect` times each binary-safe candidate back to
+        back, discards any candidate that fails validation, pins the fastest valid one, and returns its
+        image; later calls use only the pinned method. If the pinned binary method later fails, it falls
+        back to device-side ``screencap -p`` and pins that for good.
 
         Returns
         -------
-        bytes
-            The screencap as a binary .png image
+        bytes, None
+            The screencap as a binary .png image, or ``None`` if the device did not return anything
 
         """
-        return await self._adb.screencap()
+        method = getattr(self, "_screencap_method", None)
+        if method == "native":
+            return await self._adb.screencap()
+        if method == "raw":
+            return await self._binary_screencap(RAW_SCREENCAP_COMMAND, decode_framebuffer)
+        if method == "gzip":
+            return await self._binary_screencap(GZIP_SCREENCAP_COMMAND, decode_gzip_screencap)
+        return await self._calibrate_screencap()
+
+    async def _binary_shell(self, cmd):
+        """Run a shell command and return raw bytes, or ``None`` when the path has no binary shell."""
+        shell_binary = getattr(self._adb, "shell_binary", None)
+        if shell_binary is None:
+            return None
+        return await shell_binary(cmd)
+
+    async def _get_sdk_version(self):
+        """Return the cached Android SDK level from ``ro.build.version.sdk``, or ``None``."""
+        sdk_version = getattr(self, "_sdk_version", None)
+        if sdk_version is not None:
+            return sdk_version
+        shell = getattr(self._adb, "shell", None)
+        if shell is None:
+            return None
+        response = shell(SDK_VERSION_COMMAND)
+        if isawaitable(response):
+            response = await response
+        if isinstance(response, str):
+            text = response.strip()
+            if text.isdecimal():
+                self._sdk_version = int(text)
+                return self._sdk_version
+        return None
+
+    async def _binary_screencap(self, cmd, decode):
+        """Run a binary screencap path, falling back to device-side ``screencap -p`` on failure."""
+        data = await self._binary_shell(cmd)
+        if not isinstance(data, bytes) or not data:
+            self._screencap_method = "native"
+            return await self._adb.screencap()
+        sdk_version = getattr(self, "_sdk_version", None)
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, decode, data, sdk_version)
+        except ScreencapError as err:
+            _LOGGER.debug("Falling back to screencap -p: %s", err)
+            self._screencap_method = "native"
+            return await self._adb.screencap()
+
+    async def _calibrate_screencap(self):
+        """Time each binary-safe candidate back to back, pin the fastest valid one, return its image."""
+        loop = asyncio.get_running_loop()
+        results = {}
+        binary_shell = getattr(self._adb, "shell_binary", None)
+        if binary_shell is None:
+            _LOGGER.debug("ADB server has no binary shell; using screencap -p")
+            self._screencap_method = "native"
+            return await self._adb.screencap()
+        sdk_version = await self._get_sdk_version()
+        if sdk_version == SCREENCAP_WIDE_COLOR_API_LEVEL:
+            _LOGGER.debug("API 26 raw screencap omits dataspace; using screencap -p")
+            self._screencap_method = "native"
+            return await self._adb.screencap()
+        for name, cmd, decode in (
+            ("raw", RAW_SCREENCAP_COMMAND, decode_framebuffer),
+            ("gzip", GZIP_SCREENCAP_COMMAND, decode_gzip_screencap),
+        ):
+            start = monotonic()
+            data = await binary_shell(cmd)
+            if isinstance(data, bytes) and data:
+                try:
+                    image = await loop.run_in_executor(None, decode, data, sdk_version)
+                except ScreencapError as err:
+                    _LOGGER.debug("Screencap candidate %r failed validation: %s", name, err)
+                else:
+                    results[name] = (monotonic() - start, image)
+                    continue
+            _LOGGER.debug("Screencap candidate %r returned no data", name)
+        start = monotonic()
+        native_image = await self._adb.screencap()
+        native_dt = monotonic() - start
+        if native_image is not None:
+            results["native"] = (native_dt, native_image)
+        _LOGGER.debug(
+            "Screencap calibration: %s",
+            ", ".join(f"{name} {dt:.3f}s" for name, (dt, _) in sorted(results.items(), key=lambda kv: kv[1][0])),
+        )
+        if not results:
+            self._screencap_method = "native"
+            return None
+        name = min(results, key=lambda key: results[key][0])
+        self._screencap_method = name
+        return results[name][1]
 
     async def adb_connect(
         self,
@@ -179,6 +296,8 @@ class BaseTVAsync(BaseTV):
             Whether or not the connection was successfully established and the device is available
 
         """
+        self._screencap_method = None
+        self._sdk_version = None
         if isinstance(self._adb, ADBPythonAsync):
             return await self._adb.connect(log_errors, auth_timeout_s, transport_timeout_s)
         return await self._adb.connect(log_errors)
