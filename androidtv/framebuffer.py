@@ -12,6 +12,7 @@ itself using only the standard library.
 """
 
 import gzip
+from io import BytesIO
 import struct
 import sys
 import zlib
@@ -21,7 +22,18 @@ RAW_SCREENCAP_COMMAND = "screencap"
 
 GZIP_SCREENCAP_COMMAND = "screencap | gzip -1"
 
+SDK_VERSION_COMMAND = "getprop ro.build.version.sdk"
+
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+# Android 8.0 / API 26 added wide-color support without a dataspace word in raw headers.
+SCREENCAP_WIDE_COLOR_API_LEVEL = 26
+# Android 8.1 / API 27 added the 4th uint32 dataspace word to raw screencap headers.
+SCREENCAP_DATASPACE_HEADER_API_LEVEL = 27
+# Raw screencap header uses 1 for sRGB; other dataspaces fall back to native PNG.
+SCREENCAP_DATASPACE_SRGB = 1
+# Keep decompression bounded while allowing a 4K RGBA frame.
+MAX_SCREENSHOT_SIZE_BYTES = 64 * 1024 * 1024
 
 # Android ``PixelFormat`` values we can decode: format -> bytes per pixel.
 _BYTES_PER_PIXEL = {1: 4, 2: 4, 3: 3, 4: 2, 5: 4}
@@ -38,13 +50,16 @@ class UnsupportedScreencapFormatError(ScreencapError):
     """The framebuffer uses a pixel format this decoder does not handle."""
 
 
-def decode_gzip_screencap(data):
+def decode_gzip_screencap(data, sdk_version=None):
     """Decode the raw gzip output of :data:`GZIP_SCREENCAP_COMMAND`.
 
     Parameters
     ----------
     data : bytes
         The raw bytes printed by the device shell
+    sdk_version : int, None
+        Android ``ro.build.version.sdk`` level when known, used to determine
+        the expected header layout
 
     Returns
     -------
@@ -56,27 +71,34 @@ def decode_gzip_screencap(data):
     ScreencapError
         If the data is not valid gzip or the framebuffer is truncated
     UnsupportedScreencapFormatError
-        If the framebuffer pixel format is not supported
+        If the framebuffer pixel format, color space, or size is not supported
 
     """
     try:
-        raw = gzip.decompress(data)
+        with gzip.GzipFile(fileobj=BytesIO(data)) as stream:
+            raw = stream.read(MAX_SCREENSHOT_SIZE_BYTES + 1)
     except (ValueError, OSError, EOFError, zlib.error) as err:
         raise ScreencapError(f"Corrupt gzip screencap: {err}") from err
-    return decode_framebuffer(raw)
+    if len(raw) > MAX_SCREENSHOT_SIZE_BYTES:
+        raise UnsupportedScreencapFormatError("Compressed screencap exceeds maximum size")
+    return decode_framebuffer(raw, sdk_version=sdk_version)
 
 
-def decode_framebuffer(raw):
+def decode_framebuffer(raw, sdk_version=None):
     """Convert a raw Android framebuffer dump (``screencap`` without ``-p``) to PNG.
 
     The dump starts with little-endian ``width``, ``height`` and ``format``
-    fields. Android 10+ adds a ``dataspace`` field, so the header is either 12
-    or 16 bytes long; the header length is inferred from the total length.
+    fields. Android 8.1 (API 27)+ adds a ``dataspace`` field, making the header
+    16 bytes instead of 12. When ``sdk_version`` is known, the expected header
+    length is chosen deterministically; otherwise it is inferred from the total
+    length.
 
     Parameters
     ----------
     raw : bytes
         The raw framebuffer dump
+    sdk_version : int, None
+        Android ``ro.build.version.sdk`` level when known
 
     Returns
     -------
@@ -84,6 +106,8 @@ def decode_framebuffer(raw):
         The screencap as a binary .png image
 
     """
+    if sdk_version == SCREENCAP_WIDE_COLOR_API_LEVEL:
+        raise UnsupportedScreencapFormatError("API 26 wide-color framebuffer requires native screencap")
     if len(raw) < 12:
         raise ScreencapError("Truncated screencap header")
     width, height, pixel_format = struct.unpack_from("<III", raw)
@@ -93,11 +117,28 @@ def decode_framebuffer(raw):
         raise ScreencapError(f"Invalid screencap dimensions {width}x{height}")
 
     pixel_bytes = width * height * _BYTES_PER_PIXEL[pixel_format]
-    header_bytes = len(raw) - pixel_bytes
-    if header_bytes < 12:
-        raise ScreencapError("Truncated screencap pixel data")
-    if header_bytes not in (12, 16):
-        raise ScreencapError("Unexpected screencap header length")
+    if sdk_version is not None:
+        header_bytes = 16 if sdk_version >= SCREENCAP_DATASPACE_HEADER_API_LEVEL else 12
+        if len(raw) < header_bytes:
+            raise ScreencapError("Truncated screencap header")
+        if header_bytes + pixel_bytes > MAX_SCREENSHOT_SIZE_BYTES:
+            raise UnsupportedScreencapFormatError("Screencap exceeds maximum host-decode size")
+        if len(raw) != header_bytes + pixel_bytes:
+            raise ScreencapError("Unexpected screencap pixel data length")
+    else:
+        if 12 + pixel_bytes > MAX_SCREENSHOT_SIZE_BYTES or len(raw) > MAX_SCREENSHOT_SIZE_BYTES:
+            raise UnsupportedScreencapFormatError("Screencap exceeds maximum host-decode size")
+        header_bytes = len(raw) - pixel_bytes
+        if header_bytes < 12:
+            raise ScreencapError("Truncated screencap pixel data")
+        if header_bytes not in (12, 16):
+            raise ScreencapError("Unexpected screencap header length")
+
+    if header_bytes == 16:
+        dataspace = struct.unpack_from("<I", raw, 12)[0]
+        if dataspace != SCREENCAP_DATASPACE_SRGB:
+            raise UnsupportedScreencapFormatError(f"Unsupported framebuffer dataspace {dataspace}")
+
     return _encode_png(width, height, pixel_format, raw[header_bytes:])
 
 

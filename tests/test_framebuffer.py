@@ -58,10 +58,34 @@ class TestDecodeFramebuffer(unittest.TestCase):
         self.assertEqual(_rows(scanlines, 1, 8), [bytes([1, 2, 3, 4, 5, 6, 7, 8])])
 
     def test_rgba_header_16_with_dataspace(self):
-        raw = _header(1, 2, 1, dataspace=0) + bytes(range(8))
-        width, height, color_type, scanlines = _parse_png(framebuffer.decode_framebuffer(raw))
+        raw = _header(1, 2, 1, dataspace=framebuffer.SCREENCAP_DATASPACE_SRGB) + bytes(range(8))
+        width, height, color_type, scanlines = _parse_png(framebuffer.decode_framebuffer(raw, sdk_version=27))
         self.assertEqual((width, height, color_type), (1, 2, 6))
         self.assertEqual(_rows(scanlines, 2, 4), [bytes(range(4)), bytes(range(4, 8))])
+
+    def test_unsupported_dataspace_raises(self):
+        for dataspace in (0, 2):
+            raw = _header(1, 1, 1, dataspace=dataspace) + bytes(4)
+            with self.assertRaises(framebuffer.UnsupportedScreencapFormatError):
+                framebuffer.decode_framebuffer(raw, sdk_version=27)
+
+    def test_api_26_wide_color_raises(self):
+        raw = _header(1, 1, 1) + bytes(4)
+        with self.assertRaises(framebuffer.UnsupportedScreencapFormatError):
+            framebuffer.decode_framebuffer(raw, sdk_version=26)
+
+    def test_api_27_truncated_16_byte_header_not_misread_as_12_byte(self):
+        # A 2x1 RGBA frame with a 16-byte header missing its second pixel is 20 bytes total;
+        # without knowing SDK >= 27, 20 - 8 == 12 would look like a 12-byte header.
+        raw = _header(2, 1, 1, dataspace=framebuffer.SCREENCAP_DATASPACE_SRGB) + bytes(4)
+        with self.assertRaises(framebuffer.ScreencapError):
+            framebuffer.decode_framebuffer(raw, sdk_version=27)
+
+    def test_oversized_frame_raises_unsupported(self):
+        width = framebuffer.MAX_SCREENSHOT_SIZE_BYTES // 4
+        raw = _header(width, 2, 1, dataspace=framebuffer.SCREENCAP_DATASPACE_SRGB)
+        with self.assertRaises(framebuffer.UnsupportedScreencapFormatError):
+            framebuffer.decode_framebuffer(raw, sdk_version=27)
 
     def test_bgra_is_swapped_to_rgba(self):
         raw = _header(1, 1, 5) + bytes([10, 20, 30, 40])
@@ -133,6 +157,12 @@ class TestDecodeGzipScreencap(unittest.TestCase):
         with self.assertRaises(framebuffer.ScreencapError):
             framebuffer.decode_gzip_screencap(bytes(mangled))
 
+    def test_gzip_exceeding_max_size_raises_unsupported(self):
+        with patch.object(framebuffer, "MAX_SCREENSHOT_SIZE_BYTES", 32):
+            raw = _header(3, 2, 1) + bytes(24)
+            with self.assertRaises(framebuffer.UnsupportedScreencapFormatError):
+                framebuffer.decode_gzip_screencap(gzip.compress(raw))
+
 
 class TestAdbScreencap(unittest.TestCase):
     def setUp(self):
@@ -150,6 +180,31 @@ class TestAdbScreencap(unittest.TestCase):
             png = self.btv.adb_screencap()
         self.assertEqual(_parse_png(png)[0:2], (1, 1))
         self.assertEqual(self.btv._screencap_method, "raw")
+
+    def test_api_26_skips_raw_and_gzip_pipeline(self):
+        self.btv._adb.shell.return_value = "26\n"
+        self.assertEqual(self.btv.adb_screencap(), PNG_IMAGE)
+        self.assertEqual(self.btv._screencap_method, "native")
+        self.btv._adb.shell.assert_called_once_with("getprop ro.build.version.sdk")
+        self.btv._adb.shell_binary.assert_not_called()
+        self.btv._adb.screencap.assert_called_once_with()
+
+    def test_api_28_calibration_and_pinned_decode(self):
+        self.btv._adb.shell.return_value = "28\n"
+        raw_16 = _header(1, 1, 1, dataspace=framebuffer.SCREENCAP_DATASPACE_SRGB) + bytes([1, 2, 3, 4])
+        gzip_16 = gzip.compress(raw_16)
+        self.btv._adb.shell_binary.side_effect = lambda cmd: (
+            raw_16 if cmd == framebuffer.RAW_SCREENCAP_COMMAND else gzip_16
+        )
+        with patch("androidtv.basetv.basetv_sync.monotonic", side_effect=[0, 1, 1, 5, 5, 6]):
+            png = self.btv.adb_screencap()
+        self.assertEqual(_parse_png(png)[0:2], (1, 1))
+        self.assertEqual(self.btv._screencap_method, "raw")
+        self.assertEqual(self.btv._sdk_version, 28)
+        self.btv._adb.shell.reset_mock()
+        png2 = self.btv.adb_screencap()
+        self.assertEqual(_parse_png(png2)[0:2], (1, 1))
+        self.btv._adb.shell.assert_not_called()
         self.btv._adb.shell_binary.reset_mock()
         self.btv._adb.screencap.reset_mock()
         png = self.btv.adb_screencap()
@@ -213,6 +268,31 @@ class TestAdbScreencap(unittest.TestCase):
             png = self.btv.adb_screencap()
         self.assertEqual(_parse_png(png)[0:2], (1, 1))
         self.assertEqual(self.btv._screencap_method, "raw")
+
+    def test_api_26_skips_raw_and_gzip_pipeline(self):
+        self.btv._adb.shell.return_value = "26\n"
+        self.assertEqual(self.btv.adb_screencap(), PNG_IMAGE)
+        self.assertEqual(self.btv._screencap_method, "native")
+        self.btv._adb.shell.assert_called_once_with("getprop ro.build.version.sdk")
+        self.btv._adb.shell_binary.assert_not_called()
+        self.btv._adb.screencap.assert_called_once_with()
+
+    def test_api_28_calibration_and_pinned_decode(self):
+        self.btv._adb.shell.return_value = "28\n"
+        raw_16 = _header(1, 1, 1, dataspace=framebuffer.SCREENCAP_DATASPACE_SRGB) + bytes([1, 2, 3, 4])
+        gzip_16 = gzip.compress(raw_16)
+        self.btv._adb.shell_binary.side_effect = lambda cmd: (
+            raw_16 if cmd == framebuffer.RAW_SCREENCAP_COMMAND else gzip_16
+        )
+        with patch("androidtv.basetv.basetv_sync.monotonic", side_effect=[0, 1, 1, 5, 5, 6]):
+            png = self.btv.adb_screencap()
+        self.assertEqual(_parse_png(png)[0:2], (1, 1))
+        self.assertEqual(self.btv._screencap_method, "raw")
+        self.assertEqual(self.btv._sdk_version, 28)
+        self.btv._adb.shell.reset_mock()
+        png2 = self.btv.adb_screencap()
+        self.assertEqual(_parse_png(png2)[0:2], (1, 1))
+        self.btv._adb.shell.assert_not_called()
 
 
 class TestAdbScreencapFallbacks(unittest.TestCase):
@@ -440,6 +520,35 @@ class TestAdbScreencapAsync(unittest.TestCase):
             png = await self.btv.adb_screencap()
         self.assertEqual(_parse_png(png)[3], b"\x00\x01\x02\x03\x04")
         self.assertEqual(self.btv._screencap_method, "raw")
+
+    @awaiter
+    async def test_api_26_skips_raw_and_gzip_pipeline(self):
+        self.btv._adb.shell = AsyncMock(return_value="26\n")
+        self.assertEqual(await self.btv.adb_screencap(), PNG_IMAGE)
+        self.assertEqual(self.btv._screencap_method, "native")
+        self.btv._adb.shell.assert_called_once_with("getprop ro.build.version.sdk")
+        self.btv._adb.shell_binary.assert_not_called()
+        self.btv._adb.screencap.assert_called_once_with()
+
+    @awaiter
+    async def test_api_28_calibration_and_pinned_decode(self):
+        self.btv._adb.shell = AsyncMock(return_value="28\n")
+        raw_16 = _header(1, 1, 1, dataspace=framebuffer.SCREENCAP_DATASPACE_SRGB) + bytes([1, 2, 3, 4])
+        gzip_16 = gzip.compress(raw_16)
+
+        async def shell_16(cmd):
+            return raw_16 if cmd == framebuffer.RAW_SCREENCAP_COMMAND else gzip_16
+
+        self.btv._adb.shell_binary = AsyncMock(side_effect=shell_16)
+        with patch("androidtv.basetv.basetv_async.monotonic", side_effect=[0, 1, 1, 5, 5, 6]):
+            png = await self.btv.adb_screencap()
+        self.assertEqual(_parse_png(png)[3], b"\x00\x01\x02\x03\x04")
+        self.assertEqual(self.btv._screencap_method, "raw")
+        self.assertEqual(self.btv._sdk_version, 28)
+        self.btv._adb.shell.reset_mock()
+        png2 = await self.btv.adb_screencap()
+        self.assertEqual(_parse_png(png2)[3], b"\x00\x01\x02\x03\x04")
+        self.btv._adb.shell.assert_not_called()
 
     @awaiter
     async def test_transport_failure_remains_an_error(self):

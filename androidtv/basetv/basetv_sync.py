@@ -11,6 +11,8 @@ from .. import constants
 from ..framebuffer import (
     GZIP_SCREENCAP_COMMAND,
     RAW_SCREENCAP_COMMAND,
+    SCREENCAP_WIDE_COLOR_API_LEVEL,
+    SDK_VERSION_COMMAND,
     ScreencapError,
     decode_framebuffer,
     decode_gzip_screencap,
@@ -94,6 +96,7 @@ class BaseTVSync(BaseTV):
 
         BaseTV.__init__(self, adb, host, port, adbkey, adb_server_ip, adb_server_port, state_detection_rules)
         self._screencap_method = None
+        self._sdk_version = None
 
     # ======================================================================= #
     #                                                                         #
@@ -178,9 +181,9 @@ class BaseTVSync(BaseTV):
         if method == "native":
             return self._adb.screencap()
         if method == "raw":
-            return self._raw_screencap()
+            return self._binary_screencap(RAW_SCREENCAP_COMMAND, decode_framebuffer)
         if method == "gzip":
-            return self._gzip_screencap()
+            return self._binary_screencap(GZIP_SCREENCAP_COMMAND, decode_gzip_screencap)
         return self._calibrate_screencap()
 
     def _binary_shell(self, cmd):
@@ -190,27 +193,31 @@ class BaseTVSync(BaseTV):
             return None
         return shell_binary(cmd)
 
-    def _raw_screencap(self):
-        """Run the raw path, falling back to device-side ``screencap -p`` on any decode failure."""
-        data = self._binary_shell(RAW_SCREENCAP_COMMAND)
-        if not isinstance(data, bytes) or not data:
-            self._screencap_method = "native"
-            return self._adb.screencap()
-        try:
-            return decode_framebuffer(data)
-        except ScreencapError as err:
-            _LOGGER.debug("Falling back to screencap -p: %s", err)
-            self._screencap_method = "native"
-            return self._adb.screencap()
+    def _get_sdk_version(self):
+        """Return the cached Android SDK level from ``ro.build.version.sdk``, or ``None``."""
+        sdk_version = getattr(self, "_sdk_version", None)
+        if sdk_version is not None:
+            return sdk_version
+        shell = getattr(self._adb, "shell", None)
+        if shell is None:
+            return None
+        response = shell(SDK_VERSION_COMMAND)
+        if isinstance(response, str):
+            text = response.strip()
+            if text.isdecimal():
+                self._sdk_version = int(text)
+                return self._sdk_version
+        return None
 
-    def _gzip_screencap(self):
-        """Run the gzip path, falling back to device-side ``screencap -p`` on any decode failure."""
-        data = self._binary_shell(GZIP_SCREENCAP_COMMAND)
+    def _binary_screencap(self, cmd, decode):
+        """Run a binary screencap path, falling back to device-side ``screencap -p`` on failure."""
+        data = self._binary_shell(cmd)
         if not isinstance(data, bytes) or not data:
             self._screencap_method = "native"
             return self._adb.screencap()
+        sdk_version = getattr(self, "_sdk_version", None)
         try:
-            return decode_gzip_screencap(data)
+            return decode(data, sdk_version)
         except ScreencapError as err:
             _LOGGER.debug("Falling back to screencap -p: %s", err)
             self._screencap_method = "native"
@@ -224,6 +231,11 @@ class BaseTVSync(BaseTV):
             _LOGGER.debug("ADB server has no binary shell; using screencap -p")
             self._screencap_method = "native"
             return self._adb.screencap()
+        sdk_version = self._get_sdk_version()
+        if sdk_version == SCREENCAP_WIDE_COLOR_API_LEVEL:
+            _LOGGER.debug("API 26 raw screencap omits dataspace; using screencap -p")
+            self._screencap_method = "native"
+            return self._adb.screencap()
         for name, cmd, decode in (
             ("raw", RAW_SCREENCAP_COMMAND, decode_framebuffer),
             ("gzip", GZIP_SCREENCAP_COMMAND, decode_gzip_screencap),
@@ -232,7 +244,7 @@ class BaseTVSync(BaseTV):
             data = binary_shell(cmd)
             if isinstance(data, bytes) and data:
                 try:
-                    image = decode(data)
+                    image = decode(data, sdk_version)
                 except ScreencapError as err:
                     _LOGGER.debug("Screencap candidate %r failed validation: %s", name, err)
                 else:
@@ -279,6 +291,7 @@ class BaseTVSync(BaseTV):
 
         """
         self._screencap_method = None
+        self._sdk_version = None
         if isinstance(self._adb, ADBPythonSync):
             return self._adb.connect(log_errors, auth_timeout_s, transport_timeout_s)
         return self._adb.connect(log_errors)
