@@ -8,13 +8,13 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+import sys
 
 from adb_shell.adb_device import AdbDeviceUsb
 from adb_shell.adb_device_async import AdbDeviceTcpAsync
 from adb_shell.auth.sign_pythonrsa import PythonRSASigner
 from adb_shell.constants import DEFAULT_PUSH_MODE, DEFAULT_READ_TIMEOUT_S
 import aiofiles
-import async_timeout
 from ppadb.client import Client
 
 from ..constants import (
@@ -24,6 +24,11 @@ from ..constants import (
     DEFAULT_TRANSPORT_TIMEOUT_S,
 )
 from ..exceptions import LockNotAcquiredException
+
+if sys.version_info >= (3, 11):
+    from asyncio import timeout as asyncio_timeout
+else:
+    from async_timeout import timeout as asyncio_timeout
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -164,7 +169,7 @@ async def _acquire(lock, timeout=DEFAULT_LOCK_TIMEOUT_S):
     try:
         acquired = False
         try:
-            async with async_timeout.timeout(timeout):
+            async with asyncio_timeout(timeout):
                 acquired = await lock.acquire()
             if not acquired:
                 raise LockNotAcquiredException
